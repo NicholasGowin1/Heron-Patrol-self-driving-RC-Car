@@ -36,6 +36,7 @@ Path::Path()
     currLocation.y = 0;
     currentHeading = 0.0;
     headingEstablished = false;
+    gpsHeadingEnabled = true;
     originSet = false;
     originX = 0;
     originY = 0;
@@ -82,38 +83,48 @@ int32_t Path::latE7FromNorthMeters(double northMeters)
     return originY + (int32_t)(e7 + (e7 < 0.0 ? -0.5 : 0.5));
 }
 
-void Path::create_Path(string textFile)
+// Waypoints from waypoints.csv, stored in flash (PROGMEM) because an Uno
+// has no filesystem and cannot open a CSV at runtime. Format: longitude,
+// latitude in 1e-7 degrees. To change the path, edit this table (keep it
+// in sync with waypoints.csv) and re-upload. Max MAX_POINTS - 1 entries,
+// since the car's start position takes slot 0.
+static const int32_t WAYPOINTS_E7[][2] PROGMEM = {
+    {-1050167541L, 399708443L},
+    {-1050167711L, 399708088L},
+    {-1050167990L, 399707661L},
+    {-1050168352L, 399707112L},
+    {-1050167993L, 399706823L},
+    {-1050167172L, 399706728L},
+    {-1050166487L, 399706992L},
+    {-1050166014L, 399707620L},
+    {-1050166020L, 399708347L},
+};
+static const int WAYPOINT_COUNT = sizeof(WAYPOINTS_E7) / sizeof(WAYPOINTS_E7[0]);
+
+void Path::create_Path()
 {
-    int count = 0;
-    ifstream file(textFile);
-    if (!file.is_open())
-    {
-        Serial.println("Failed to open path file.");
-        return;
-    }
+    // Point 0 is wherever the car is right now.
+    add_point(currLocation.x, currLocation.y);
 
-    string line;
-    getline(file, line); // skips header line
-    add_point(path.getCurrentLocation().x, path.getCurrentLocation().y);
-
-    while (getline(file, line))
+    for (int i = 0; i < WAYPOINT_COUNT; ++i)
     {
-        if (count >= MAX_POINTS)
+        if (pointCount >= MAX_POINTS)
         {
-            Serial.print("Reached maximum number of points.");
+            Serial.println(F("Reached maximum number of points."));
             break;
         }
-        size_t commaPos = line.find(',');
-        if (commaPos != string::npos)
-        {
-            string lonStr = line.substr(0, commaPos);
-            string latStr = line.substr(commaPos + 1);
-            int32_t lonE7 = static_cast<int32_t>(stol(lonStr));
-            int32_t latE7 = static_cast<int32_t>(stol(latStr));
-            add_point(lonE7, latE7);
-        }
+        int32_t lonE7 = (int32_t)pgm_read_dword(&WAYPOINTS_E7[i][0]);
+        int32_t latE7 = (int32_t)pgm_read_dword(&WAYPOINTS_E7[i][1]);
+        add_point(lonE7, latE7);
     }
-    file.close();
+}
+
+Coordinates Path::getKnownStart()
+{
+    Coordinates c;
+    c.x = (int32_t)pgm_read_dword(&WAYPOINTS_E7[0][0]);
+    c.y = (int32_t)pgm_read_dword(&WAYPOINTS_E7[0][1]);
+    return c;
 }
 
 void Path::add_point(int32_t lonE7, int32_t latE7)
@@ -366,6 +377,13 @@ int Path::numPoints()
 // measures counter-clockwise from east.
 void Path::setInitialHeading(double compassBearingDegrees)
 {
+    setHeadingFromCompass(compassBearingDegrees);
+}
+
+// Same conversion as above, but meant to be called repeatedly: each call
+// replaces the heading with the latest compass bearing.
+void Path::setHeadingFromCompass(double compassBearingDegrees)
+{
     double mathAngle = 90.0 - compassBearingDegrees;
     while (mathAngle > 180.0)
         mathAngle -= 360.0;
@@ -374,6 +392,11 @@ void Path::setInitialHeading(double compassBearingDegrees)
 
     currentHeading = mathAngle;
     headingEstablished = true;
+}
+
+void Path::setGpsHeadingEnabled(bool enabled)
+{
+    gpsHeadingEnabled = enabled;
 }
 
 void Path::setCurrentLocation(int32_t lonE7, int32_t latE7)
@@ -461,7 +484,7 @@ void Path::updateFromGPS(int32_t lonE7, int32_t latE7, double speedMs, double gp
     double measuredHeading = currentHeading;
     bool haveMeasurement = false;
 
-    if (speedMs >= MIN_SPEED_FOR_HEADING)
+    if (gpsHeadingEnabled && speedMs >= MIN_SPEED_FOR_HEADING)
     {
         if (courseValid)
         {

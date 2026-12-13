@@ -3,8 +3,7 @@
 
 #include <Arduino.h> // Required for standard Arduino String
 #include <stdint.h>
-#include <string>
-#include <fstream>
+#include <avr/pgmspace.h>
 
 #define MAX_POINTS 16 // Sized for realistic path lengths (currently 9 points
                       // used) with headroom, not the full 50 the original
@@ -49,7 +48,7 @@ class Path
 {
 public:
     Path(); // Constructor to set up the arrays
-    void create_Path(string textFile);
+    void create_Path(); // loads the waypoint table stored in flash (see coordinates.cpp)
     void calculate_distances();
     double steering_error(int index);
     double steering_error_predictive(int index, double lookaheadMeters);
@@ -61,11 +60,20 @@ public:
     void setCurrentLocation(int32_t lonE7, int32_t latE7);
     void updateFromGPS(int32_t lonE7, int32_t latE7, double speedMs, double gpsCourseDeg, bool courseValid);
     void setInitialHeading(double compassBearingDegrees);
+    // Sets the heading directly from a compass bearing (0 = north,
+    // clockwise positive). Call this every loop while the compass is
+    // trusted, together with setGpsHeadingEnabled(false), so steering
+    // follows the compass instead of the GPS course-over-ground estimate.
+    void setHeadingFromCompass(double compassBearingDegrees);
+    // true (default) = updateFromGPS() also updates the heading from GPS
+    // course. false = it only updates position and leaves the heading alone.
+    void setGpsHeadingEnabled(bool enabled);
     Coordinates getCurrentLocation();
     double getCurrentHeading();
     double calculateCurrDistance(int index); // meters
     double calculateCurrAngle(int index);
     Coordinates getCurrentPath(int i);
+    Coordinates getKnownStart(); // first waypoint in the flash table; valid before create_Path()
     void predictAhead(double elapsedSeconds, double speedMs);
     // DEAD RECKONING: extrapolates currLocation forward using the last
     // known heading and speed, for the time between real GPS fixes.
@@ -81,6 +89,7 @@ private:
     int pointCount;
     Coordinates currLocation;
     double currentHeading;   // degrees, filtered estimate of actual direction of travel
+    bool gpsHeadingEnabled;  // false while the compass is the heading source
     bool headingEstablished; // false until a trustworthy heading measurement has been taken
 
     // --- LOCAL TANGENT PLANE ---
